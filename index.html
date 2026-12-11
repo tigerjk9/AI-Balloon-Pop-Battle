@@ -26,8 +26,59 @@
         h1 {
             font-size: 3.5em;
             font-weight: 800;
-            margin-bottom: 15px;
+            margin-bottom: 10px;
             color: #000;
+        }
+        .controls {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            width: 1280px;
+            box-sizing: border-box;
+            margin-bottom: 12px;
+            padding: 10px 18px;
+            background: #fff;
+            border-radius: 16px;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+            font-size: 1.2em;
+            font-weight: 700;
+            color: #2b2d42;
+            touch-action: manipulation;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        .controls label { white-space: nowrap; }
+        .controls .speed-btn,
+        .controls .sound-btn {
+            font: inherit;
+            border: none;
+            border-radius: 12px;
+            background: #edf2f4;
+            color: #2b2d42;
+            min-width: 48px;
+            height: 48px;
+            padding: 0 14px;
+            cursor: pointer;
+        }
+        .controls .speed-btn:active,
+        .controls .sound-btn:active { background: #d9e2e8; }
+        .controls .sound-btn { margin-left: auto; white-space: nowrap; }
+        .controls .sound-btn.needs-tap { background: #ffc300; }
+        #speed {
+            flex: 1;
+            height: 48px;
+            margin: 0;
+            accent-color: #219ebc;
+            cursor: pointer;
+            touch-action: none;
+        }
+        #speed::-webkit-slider-thumb { width: 36px; height: 36px; }
+        #speed::-moz-range-thumb { width: 36px; height: 36px; }
+        #speed-value {
+            min-width: 4.2em;
+            text-align: center;
+            font-variant-numeric: tabular-nums;
+            color: #219ebc;
         }
         .container {
             position: relative;
@@ -89,6 +140,14 @@
 </head>
 <body>
     <h1>손끝으로 팡! AI 풍선 터뜨리기 🎈👆</h1>
+    <div class="controls">
+        <label for="speed">🎈 풍선 속도</label>
+        <button type="button" class="speed-btn" id="speed-down" aria-label="풍선 속도 낮추기">－</button>
+        <input type="range" id="speed" min="1" max="5" step="0.5" value="2" aria-describedby="speed-value">
+        <button type="button" class="speed-btn" id="speed-up" aria-label="풍선 속도 높이기">＋</button>
+        <span id="speed-value">2배</span>
+        <button type="button" class="sound-btn needs-tap" id="sound-toggle">🔈 눌러서 소리 켜기</button>
+    </div>
     <div class="container">
         <video id="webcam" autoplay playsinline></video>
         <canvas id="output_canvas" width="1280" height="720"></canvas>
@@ -127,6 +186,123 @@
         const clickCooldown = 200; // ms
         let p1LastClickTime = 0, p2LastClickTime = 0;
 
+        // ---------- 풍선 속도 (1배 = 처음 버전 속도, 기본 2배) ----------
+        const speedInput = document.getElementById('speed');
+        const speedValueEl = document.getElementById('speed-value');
+        const SPEED_MIN = Number(speedInput.min), SPEED_MAX = Number(speedInput.max), SPEED_STEP = Number(speedInput.step);
+        let speedMultiplier = 2;
+
+        function setSpeed(value) {
+            const v = Math.min(SPEED_MAX, Math.max(SPEED_MIN, Math.round(Number(value) / SPEED_STEP) * SPEED_STEP));
+            if (!Number.isFinite(v)) return;
+            speedMultiplier = v;
+            speedInput.value = String(v);
+            speedValueEl.textContent = `${v}배`;
+            try { localStorage.setItem('balloonSpeed', String(v)); } catch (e) {}
+        }
+        try {
+            const saved = localStorage.getItem('balloonSpeed');
+            if (saved !== null) setSpeed(saved);
+        } catch (e) {}
+        speedInput.addEventListener('input', () => setSpeed(speedInput.value));
+        document.getElementById('speed-down').addEventListener('click', () => setSpeed(speedMultiplier - SPEED_STEP));
+        document.getElementById('speed-up').addEventListener('click', () => setSpeed(speedMultiplier + SPEED_STEP));
+        window.addEventListener('keydown', (e) => {
+            if (e.target === speedInput) return; // 슬라이더 자체 키 조작과 겹치지 않게
+            if (e.key === '+' || e.key === '=' || e.key === 'ArrowUp') setSpeed(speedMultiplier + SPEED_STEP);
+            if (e.key === '-' || e.key === '_' || e.key === 'ArrowDown') setSpeed(speedMultiplier - SPEED_STEP);
+        });
+
+        // ---------- 터지는 소리 (Web Audio로 바로 합성, 파일 없음) ----------
+        // 브라우저는 사용자가 한 번 누르기 전에는 소리를 막으므로, 첫 터치·클릭·키 입력 때 소리를 켠다.
+        const soundBtn = document.getElementById('sound-toggle');
+        let audioCtx = null;
+        let soundOn = true;
+        let noiseBuffer = null;
+
+        function ensureAudio() {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return;
+            if (!audioCtx) {
+                audioCtx = new AC();
+                const len = Math.floor(audioCtx.sampleRate * 0.25);
+                noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+                const data = noiseBuffer.getChannelData(0);
+                for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+            }
+            if (audioCtx.state === 'suspended') audioCtx.resume().then(updateSoundBtn, updateSoundBtn);
+            updateSoundBtn();
+        }
+
+        function audioReady() {
+            return audioCtx && audioCtx.state === 'running';
+        }
+
+        function updateSoundBtn() {
+            if (!soundOn) {
+                soundBtn.textContent = '🔇 소리 꺼짐';
+                soundBtn.classList.remove('needs-tap');
+            } else if (audioReady()) {
+                soundBtn.textContent = '🔊 소리 켜짐';
+                soundBtn.classList.remove('needs-tap');
+            } else {
+                soundBtn.textContent = '🔈 눌러서 소리 켜기';
+                soundBtn.classList.add('needs-tap');
+            }
+        }
+
+        soundBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (soundOn && !audioReady()) { ensureAudio(); return; } // 첫 누름은 소리를 깨우기만
+            soundOn = !soundOn;
+            ensureAudio();
+            updateSoundBtn();
+            if (soundOn) playPop(1);
+        });
+        ['pointerdown', 'touchend', 'keydown'].forEach((type) => {
+            window.addEventListener(type, (e) => {
+                if (e.target === soundBtn) return; // 소리 버튼은 아래 click에서 따로 처리
+                ensureAudio();
+            }, { passive: true });
+        });
+
+        function playPop(player) {
+            if (!soundOn || !audioReady()) return;
+            const t = audioCtx.currentTime;
+            const out = audioCtx.createGain();
+            out.gain.value = 0.9;
+            out.connect(audioCtx.destination);
+
+            // 1) 짧은 '팡' — 걸러낸 잡음이 빠르게 사라짐
+            const noise = audioCtx.createBufferSource();
+            noise.buffer = noiseBuffer;
+            noise.playbackRate.value = 0.9 + Math.random() * 0.3;
+            const bp = audioCtx.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.value = player === 1 ? 1400 : 1900;
+            bp.Q.value = 0.8;
+            const ng = audioCtx.createGain();
+            ng.gain.setValueAtTime(1.0, t);
+            ng.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+            noise.connect(bp).connect(ng).connect(out);
+            noise.start(t);
+            noise.stop(t + 0.15);
+
+            // 2) 고무가 튕기는 느낌의 낮은 '뽁'
+            const osc = audioCtx.createOscillator();
+            osc.type = 'triangle';
+            const f0 = player === 1 ? 520 : 620;
+            osc.frequency.setValueAtTime(f0, t);
+            osc.frequency.exponentialRampToValueAtTime(f0 * 0.25, t + 0.09);
+            const og = audioCtx.createGain();
+            og.gain.setValueAtTime(0.6, t);
+            og.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+            osc.connect(og).connect(out);
+            osc.start(t);
+            osc.stop(t + 0.12);
+        }
+        updateSoundBtn();
+
         class Balloon {
             constructor(player) {
                 this.player = player;
@@ -137,11 +313,13 @@
                     : Math.random() * playerZoneWidth + this.radius + canvasElement.width / 2;
                 this.y = canvasElement.height + this.radius;
                 this.color = this.player === 1 ? p1Color : p2Color;
-                this.velocity = -(Math.random() * 1.5 + 1); // Upward speed
+                // 위로 올라가는 기본 속도(초당 픽셀). 처음 버전(프레임당 1~2.5px, 약 30fps)과 같은 값에
+                // 슬라이더 배수를 곱한다. 시간 기준으로 움직여 컴퓨터·카메라 속도와 상관없이 일정하다.
+                this.baseSpeed = (Math.random() * 1.5 + 1) * 30;
             }
 
-            update() {
-                this.y += this.velocity;
+            update(dt) {
+                this.y -= this.baseSpeed * speedMultiplier * dt;
             }
 
             draw() {
@@ -173,13 +351,16 @@
             balloons.push(new Balloon(player));
         }
         
+        let lastFrameTime = null;
         function drawGameUI() {
-            balloons.forEach((balloon, index) => {
-                balloon.update();
+            const now = performance.now();
+            // 프레임 사이 시간(초). 탭 전환 등으로 길게 멈췄다 돌아와도 한 번에 튀지 않게 0.1초로 묶는다.
+            const dt = lastFrameTime === null ? 0 : Math.min((now - lastFrameTime) / 1000, 0.1);
+            lastFrameTime = now;
+            balloons = balloons.filter((balloon) => {
+                balloon.update(dt);
                 balloon.draw();
-                if (balloon.y < -balloon.radius) {
-                    balloons.splice(index, 1);
-                }
+                return balloon.y >= -balloon.radius * 1.5;
             });
             drawBottomBar();
         }
@@ -232,6 +413,7 @@
                         if (distToBalloon < balloon.radius) {
                             balloons.splice(i, 1);
                             if (playerNum === 1) p1CurrentScore++; else p2CurrentScore++;
+                            playPop(playerNum);
                             break; 
                         }
                     }
