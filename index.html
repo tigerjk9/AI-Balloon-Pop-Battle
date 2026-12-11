@@ -226,7 +226,7 @@
             if (!AC) return;
             if (!audioCtx) {
                 audioCtx = new AC();
-                const len = Math.floor(audioCtx.sampleRate * 0.25);
+                const len = Math.floor(audioCtx.sampleRate * 0.5);
                 noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
                 const data = noiseBuffer.getChannelData(0);
                 for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
@@ -267,40 +267,69 @@
             }, { passive: true });
         });
 
+        // 부스처럼 시끄러운 곳에서도 또렷하게: 소리를 한데 모아 눌러 주는 마스터(컴프레서)
+        let master = null;
+        function getMaster() {
+            if (master) return master;
+            const comp = audioCtx.createDynamicsCompressor();
+            comp.threshold.value = -14;
+            comp.knee.value = 6;
+            comp.ratio.value = 8;
+            comp.attack.value = 0.001;
+            comp.release.value = 0.12;
+            const vol = audioCtx.createGain();
+            vol.gain.value = 1.4;
+            comp.connect(vol).connect(audioCtx.destination);
+            master = comp;
+            return master;
+        }
+
+        function noiseBurst(t, dur, rate, filterType, freq, q, peak, decay, dest) {
+            const src = audioCtx.createBufferSource();
+            src.buffer = noiseBuffer;
+            src.playbackRate.value = rate;
+            const f = audioCtx.createBiquadFilter();
+            f.type = filterType;
+            f.frequency.value = freq;
+            f.Q.value = q;
+            const g = audioCtx.createGain();
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.linearRampToValueAtTime(peak, t + 0.0015); // 아주 빠른 시작 = '빵' 하는 순간
+            g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+            src.connect(f).connect(g).connect(dest);
+            src.start(t, Math.random() * 0.05);
+            src.stop(t + dur);
+        }
+
+        // 진짜 풍선이 터지는 소리: ① 날카로운 '빡' ② 몸통 '펑' ③ 낮은 '쿵' ④ 고무 조각 떨림
         function playPop(player) {
             if (!soundOn || !audioReady()) return;
-            const t = audioCtx.currentTime;
-            const out = audioCtx.createGain();
-            out.gain.value = 0.9;
-            out.connect(audioCtx.destination);
+            const t = audioCtx.currentTime + 0.005;
+            const out = getMaster();
+            const r = () => 0.85 + Math.random() * 0.3;   // 터질 때마다 조금씩 다르게
+            const pitch = (player === 1 ? 1.0 : 1.12) * r();
 
-            // 1) 짧은 '팡' — 걸러낸 잡음이 빠르게 사라짐
-            const noise = audioCtx.createBufferSource();
-            noise.buffer = noiseBuffer;
-            noise.playbackRate.value = 0.9 + Math.random() * 0.3;
-            const bp = audioCtx.createBiquadFilter();
-            bp.type = 'bandpass';
-            bp.frequency.value = player === 1 ? 1400 : 1900;
-            bp.Q.value = 0.8;
-            const ng = audioCtx.createGain();
-            ng.gain.setValueAtTime(1.0, t);
-            ng.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
-            noise.connect(bp).connect(ng).connect(out);
-            noise.start(t);
-            noise.stop(t + 0.15);
+            // ① 고음 '빡' — 아주 짧고 날카로운 잡음
+            noiseBurst(t, 0.08, 1.0, 'highpass', 1800 * pitch, 0.7, 1.0, 0.045, out);
+            // ② 몸통 '펑' — 중음 잡음이 조금 더 길게
+            noiseBurst(t, 0.2, 0.8, 'bandpass', 900 * pitch, 0.9, 1.1, 0.14, out);
 
-            // 2) 고무가 튕기는 느낌의 낮은 '뽁'
+            // ③ 낮은 '쿵' — 짧게 떨어지는 사인파
             const osc = audioCtx.createOscillator();
-            osc.type = 'triangle';
-            const f0 = player === 1 ? 520 : 620;
+            osc.type = 'sine';
+            const f0 = 170 * pitch;
             osc.frequency.setValueAtTime(f0, t);
-            osc.frequency.exponentialRampToValueAtTime(f0 * 0.25, t + 0.09);
+            osc.frequency.exponentialRampToValueAtTime(45, t + 0.12);
             const og = audioCtx.createGain();
-            og.gain.setValueAtTime(0.6, t);
-            og.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+            og.gain.setValueAtTime(0.0001, t);
+            og.gain.linearRampToValueAtTime(0.9, t + 0.003);
+            og.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
             osc.connect(og).connect(out);
             osc.start(t);
-            osc.stop(t + 0.12);
+            osc.stop(t + 0.18);
+
+            // ④ 고무 조각이 '파르르' — 아주 작은 꼬리
+            noiseBurst(t + 0.02, 0.12, 1.2, 'bandpass', 3200 * pitch, 3, 0.25, 0.09, out);
         }
         updateSoundBtn();
 
