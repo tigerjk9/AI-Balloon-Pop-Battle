@@ -62,7 +62,8 @@
         }
         .controls .speed-btn:active,
         .controls .sound-btn:active { background: #d9e2e8; }
-        .controls .sound-btn { margin-left: auto; white-space: nowrap; }
+        /* 글자가 바뀌어도 폭이 그대로여야, 첫 누름 때 옆 버튼들이 밀려 다른 곳이 눌리지 않는다 */
+        .controls .sound-btn { margin-left: auto; white-space: nowrap; width: 200px; flex: none; text-align: center; }
         .controls .sound-btn.needs-tap { background: #ffc300; }
         #speed {
             flex: 1;
