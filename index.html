@@ -278,7 +278,7 @@
             comp.attack.value = 0.001;
             comp.release.value = 0.12;
             const vol = audioCtx.createGain();
-            vol.gain.value = 1.4;
+            vol.gain.value = 2.1; // 최고 음량 약 0.9 (찢어지지 않을 만큼)
             comp.connect(vol).connect(audioCtx.destination);
             master = comp;
             return master;
