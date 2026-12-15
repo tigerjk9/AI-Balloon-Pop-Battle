@@ -209,7 +209,9 @@
         // 시작·재시작은 양손이 1초 동안 계속 보여야 한다(지나가는 손이나 잠깐 잡힌 손으로 시작되지 않게).
         const HOLD_TO_START_MS = 1000;
         const RESULT_MIN_MS = 5000; // 최종 결과는 최소 5초 보여 준다
+        const HAND_DROP_GRACE_MS = 250; // 손 인식이 이만큼 이하로 잠깐 끊긴 것은 '계속 보이는 것'으로 친다
         let twoHandsSince = null;   // 손 2개가 연속으로 보이기 시작한 시각
+        let lastTwoHandsAt = -Infinity; // 손 2개가 마지막으로 보인 시각
         let gameOverAt = 0;
         let handsLoweredAfterResult = false; // 결과를 본 뒤 손을 내렸는지
 
@@ -676,11 +678,17 @@
             } else { // Handles 'ready', 'roundOver', 'gameOver'
                 const now = performance.now();
                 const twoHands = !!(hands && hands.length === 2);
-                if (!twoHands) twoHandsSince = null;
-                else if (twoHandsSince === null) twoHandsSince = now;
+                // 손 2개가 250ms 넘게 이어서 안 보여야 '내렸다'고 본다(한두 프레임 끊김은 무시)
+                const handsDown = !twoHands && now - lastTwoHandsAt > HAND_DROP_GRACE_MS;
+                if (twoHands) {
+                    lastTwoHandsAt = now;
+                    if (twoHandsSince === null) twoHandsSince = now;
+                } else if (handsDown) {
+                    twoHandsSince = null;
+                }
                 // 결과를 5초 본 뒤, 손을 한 번 내렸다가 다시 1초 들어야 새 게임(계속 들고 있으면 결과 화면 유지)
-                if (gameState === 'gameOver' && now - gameOverAt >= RESULT_MIN_MS && !twoHands) handsLoweredAfterResult = true;
-                const held = twoHands && now - twoHandsSince >= HOLD_TO_START_MS;
+                if (gameState === 'gameOver' && now - gameOverAt >= RESULT_MIN_MS && handsDown) handsLoweredAfterResult = true;
+                const held = twoHandsSince !== null && now - twoHandsSince >= HOLD_TO_START_MS;
 
                 if (gameState !== 'ready') drawGameUI(); // Draw background elements during overlays
                 drawOverlay();
