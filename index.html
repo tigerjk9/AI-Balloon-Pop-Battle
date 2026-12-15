@@ -722,6 +722,14 @@
             showLoading(MSG_MODEL_FAILED, { label: '🔄 새로고침', onClick: () => location.reload() });
         }
 
+        // 모델 파일을 받다가 끊기면 MediaPipe 안에서 오류가 난다. 첫 결과 전이면 45초를 기다리지 않고 바로 안내한다.
+        window.addEventListener('error', (e) => {
+            if (!firstResultSeen && !modelFailed && String(e.message).includes('@mediapipe/')) {
+                modelFailed = true;
+                showModelFailed();
+            }
+        });
+
         function cameraErrorMessage(err) {
             const name = err && err.name;
             if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError')
