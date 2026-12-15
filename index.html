@@ -484,6 +484,51 @@
             }
         }
         
+        // 라운드 시간은 '끝나는 시각'으로 잰다. 탭이 숨겨지면 타이머를 멈추고, 돌아오면 숨어 있던 만큼 뒤로 미룬다.
+        let roundEndsAt = 0;      // playing: 라운드가 끝나는 시각(performance.now 기준)
+        let nextRoundAt = 0;      // roundOver: 다음 라운드(또는 최종 결과)로 넘어가는 시각
+        let nextRoundTimer = null;
+        let hiddenAt = document.hidden ? performance.now() : null; // 탭이 숨겨진 시각(보이는 중이면 null)
+
+        function tickRound() {
+            timeLeft = Math.max(0, Math.ceil((roundEndsAt - performance.now()) / 1000));
+            if (timeLeft <= 0) endRound();
+        }
+
+        function runRoundTimers() {
+            stopRoundTimers();
+            if (hiddenAt !== null) return;
+            if (gameState === 'playing') {
+                gameTimer = setInterval(tickRound, 100);
+                balloonSpawnTimer = setInterval(spawnBalloon, 400);
+            } else if (gameState === 'roundOver') {
+                nextRoundTimer = setTimeout(nextRound, Math.max(0, nextRoundAt - performance.now()));
+            }
+        }
+
+        function stopRoundTimers() {
+            clearInterval(gameTimer);
+            clearInterval(balloonSpawnTimer);
+            clearTimeout(nextRoundTimer);
+            gameTimer = balloonSpawnTimer = nextRoundTimer = null;
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            const now = performance.now();
+            if (document.hidden) {
+                if (hiddenAt === null) hiddenAt = now;
+                stopRoundTimers();
+            } else if (hiddenAt !== null) {
+                const away = now - hiddenAt;
+                hiddenAt = null;
+                roundEndsAt += away;
+                nextRoundAt += away;
+                gameOverAt += away; // 결과 화면 최소 시간도 보이는 동안만 센다
+                twoHandsSince = null;
+                runRoundTimers();
+            }
+        });
+
         function startRound() {
             gameState = 'playing';
             timeLeft = GAME_DURATION;
@@ -491,19 +536,12 @@
             p2CurrentScore = 0;
             balloons = [];
 
-            gameTimer = setInterval(() => {
-                timeLeft--;
-                if (timeLeft <= 0) {
-                    endRound();
-                }
-            }, 1000);
-            
-            balloonSpawnTimer = setInterval(spawnBalloon, 400);
+            roundEndsAt = performance.now() + GAME_DURATION * 1000;
+            runRoundTimers();
         }
         
         function endRound() {
-            clearInterval(gameTimer);
-            clearInterval(balloonSpawnTimer);
+            stopRoundTimers();
             if (p1CurrentScore > p2CurrentScore) {
                 p1RoundWins++;
                 roundWinner = 1;
@@ -514,10 +552,12 @@
                 roundWinner = 'DRAW';
             }
             gameState = 'roundOver';
-            setTimeout(nextRound, 3000);
+            nextRoundAt = performance.now() + 3000;
+            runRoundTimers();
         }
 
         function nextRound() {
+            nextRoundTimer = null;
             if (p1RoundWins === winScore || p2RoundWins === winScore || round >= maxRounds) {
                 finalWinner = p1RoundWins > p2RoundWins ? 1 : (p2RoundWins > p1RoundWins ? 2 : 'DRAW');
                 gameState = 'gameOver';
