@@ -118,6 +118,12 @@
             line-height: 1.4;
             word-break: keep-all;
         }
+        #loading .detail {
+            margin-top: 14px;
+            font-size: 0.6em;
+            font-weight: 500;
+            color: #6c757d;
+        }
         #loading .retry-btn {
             display: block;
             margin: 28px auto 0;
@@ -602,13 +608,22 @@
 
         // ---------- 시작: 카메라 → AI 모델 → 첫 인식 결과가 나오면 게임 준비 ----------
         const MSG_MODEL_LOADING = 'AI 모델을 불러오는 중입니다... (처음엔 조금 걸려요)';
-        const MSG_MODEL_FAILED = 'AI 모델을 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.';
+        const MSG_MODEL_FAILED = 'AI 모델을 불러오지 못했어요.\n인터넷 연결을 확인하고 새로고침해 주세요.';
         const MODEL_TIMEOUT_MS = 45000;
         let handTracker = null, camera = null;
         let firstResultSeen = false, modelFailed = false, modelTimer = null;
+        let cameraStarting = false, cameraRunning = false;
 
+        // 첫 줄은 크게, 나머지 줄은 작은 설명으로
         function showLoading(message, button) {
-            loadingElement.textContent = message;
+            const [title, ...rest] = message.split('\n');
+            loadingElement.textContent = title;
+            if (rest.length) {
+                const detail = document.createElement('div');
+                detail.className = 'detail';
+                detail.textContent = rest.join(' ');
+                loadingElement.appendChild(detail);
+            }
             if (button) {
                 const btn = document.createElement('button');
                 btn.type = 'button';
@@ -622,6 +637,50 @@
 
         function showModelFailed() {
             showLoading(MSG_MODEL_FAILED, { label: '🔄 새로고침', onClick: () => location.reload() });
+        }
+
+        function cameraErrorMessage(err) {
+            const name = err && err.name;
+            if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError')
+                return '카메라 사용이 막혀 있어요.\n주소창 옆 카메라(자물쇠) 아이콘을 눌러 카메라를 「허용」으로 바꾼 뒤 다시 시도해 주세요.';
+            if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError')
+                return '카메라를 찾지 못했어요.\n웹캠이 연결되어 있는지 확인한 뒤 다시 시도해 주세요.';
+            if (name === 'NotReadableError' || name === 'TrackStartError')
+                return '다른 앱이 카메라를 쓰고 있어요.\n줌·팀즈 같은 화상 회의 앱이나 카메라를 쓰는 다른 탭을 닫고 다시 시도해 주세요.';
+            return '카메라를 켜지 못했어요.\n웹캠 연결과 브라우저의 카메라 설정을 확인한 뒤 다시 시도해 주세요.';
+        }
+        const retryButton = { label: '🔄 다시 시도', onClick: () => startCamera() };
+
+        // 다시 시도할 때도 Hands·Camera는 처음 만든 것을 그대로 쓴다(카메라 루프는 성공했을 때 한 번만 돈다).
+        async function startCamera() {
+            if (cameraStarting || cameraRunning) return;
+            cameraStarting = true;
+            try {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    showLoading('이 브라우저에서는 카메라를 쓸 수 없어요.\nhttps:// 주소로 열었는지 확인하거나, 크롬·엣지·사파리 최신 버전으로 열어 주세요.', retryButton);
+                    return;
+                }
+                showLoading('카메라를 켜는 중…');
+                // camera_utils는 실패하면 영어 알림창만 띄우고 멈추므로, 먼저 직접 확인하고 바로 끈다.
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                    stream.getTracks().forEach((track) => track.stop());
+                    await camera.start();
+                } catch (err) {
+                    console.warn('카메라 시작 실패', err);
+                    showLoading(cameraErrorMessage(err), retryButton);
+                    return;
+                }
+                cameraRunning = true;
+                // 16MB 모델은 첫 hands.send 때 받는다. 첫 결과가 나올 때까지 안내를 그대로 둔다.
+                if (!firstResultSeen && !modelFailed) showLoading(MSG_MODEL_LOADING);
+                clearTimeout(modelTimer);
+                modelTimer = setTimeout(() => {
+                    if (!firstResultSeen) showModelFailed();
+                }, MODEL_TIMEOUT_MS);
+            } finally {
+                cameraStarting = false;
+            }
         }
 
         function handleResults(results) {
@@ -652,14 +711,7 @@
                 },
                 width: 1280, height: 720
             });
-            showLoading('카메라를 켜는 중…');
-            camera.start().then(() => {
-                // 16MB 모델은 첫 hands.send 때 받는다. 첫 결과가 나올 때까지 안내를 그대로 둔다.
-                if (!firstResultSeen && !modelFailed) showLoading(MSG_MODEL_LOADING);
-                modelTimer = setTimeout(() => {
-                    if (!firstResultSeen) showModelFailed();
-                }, MODEL_TIMEOUT_MS);
-            });
+            startCamera();
         }
         startApp();
     </script>
