@@ -700,9 +700,11 @@
         // ---------- 시작: 카메라 → AI 모델 → 첫 인식 결과가 나오면 게임 준비 ----------
         const MSG_MODEL_LOADING = 'AI 모델을 불러오는 중입니다... (처음엔 조금 걸려요)';
         const MSG_MODEL_FAILED = 'AI 모델을 불러오지 못했어요.\n인터넷 연결을 확인하고 새로고침해 주세요.';
-        const MODEL_TIMEOUT_MS = 45000;
+        const MSG_MODEL_SLOW = '아직 AI 모델을 불러오는 중이에요.\n인터넷이 느리면 조금 더 걸릴 수 있어요.';
+        const MODEL_TIMEOUT_MS = 45000; // 이 시간이 지나도 첫 결과가 없으면 '느리다'고 알려 준다(탭이 보이는 동안만 센다)
         let handTracker = null, camera = null;
         let firstResultSeen = false, modelFailed = false, modelTimer = null;
+        let modelWaitLeft = MODEL_TIMEOUT_MS, modelWaitFrom = 0;
         let cameraStarting = false, cameraRunning = false;
 
         // 첫 줄은 크게, 나머지 줄은 작은 설명으로
@@ -726,9 +728,31 @@
             loadingElement.style.display = '';
         }
 
+        const reloadButton = { label: '🔄 새로고침', onClick: () => location.reload() };
         function showModelFailed() {
-            showLoading(MSG_MODEL_FAILED, { label: '🔄 새로고침', onClick: () => location.reload() });
+            showLoading(MSG_MODEL_FAILED, reloadButton);
         }
+
+        function armModelTimer() {
+            clearTimeout(modelTimer);
+            modelTimer = null;
+            if (!cameraRunning || firstResultSeen || modelFailed || modelWaitLeft <= 0 || document.hidden) return;
+            modelWaitFrom = performance.now();
+            modelTimer = setTimeout(() => {
+                modelTimer = null;
+                modelWaitLeft = 0;
+                if (!firstResultSeen && !modelFailed) showLoading(MSG_MODEL_SLOW, reloadButton);
+            }, modelWaitLeft);
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && modelTimer !== null) {
+                clearTimeout(modelTimer);
+                modelTimer = null;
+                modelWaitLeft -= performance.now() - modelWaitFrom;
+            } else if (!document.hidden) {
+                armModelTimer();
+            }
+        });
 
         // 모델 파일을 받다가 끊기면 MediaPipe 안에서 오류가 난다. 첫 결과 전이면 45초를 기다리지 않고 바로 안내한다.
         window.addEventListener('error', (e) => {
@@ -773,10 +797,7 @@
                 cameraRunning = true;
                 // 16MB 모델은 첫 hands.send 때 받는다. 첫 결과가 나올 때까지 안내를 그대로 둔다.
                 if (!firstResultSeen && !modelFailed) showLoading(MSG_MODEL_LOADING);
-                clearTimeout(modelTimer);
-                modelTimer = setTimeout(() => {
-                    if (!firstResultSeen) showModelFailed();
-                }, MODEL_TIMEOUT_MS);
+                armModelTimer();
             } finally {
                 cameraStarting = false;
             }
