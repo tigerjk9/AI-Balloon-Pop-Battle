@@ -206,6 +206,13 @@
         let gameTimer = null;
         let balloonSpawnTimer = null;
         
+        // 시작·재시작은 양손이 1초 동안 계속 보여야 한다(지나가는 손이나 잠깐 잡힌 손으로 시작되지 않게).
+        const HOLD_TO_START_MS = 1000;
+        const RESULT_MIN_MS = 5000; // 최종 결과는 최소 5초 보여 준다
+        let twoHandsSince = null;   // 손 2개가 연속으로 보이기 시작한 시각
+        let gameOverAt = 0;
+        let handsLoweredAfterResult = false; // 결과를 본 뒤 손을 내렸는지
+
         const p1Color = '#023047';
         const p2Color = '#d00000';
 
@@ -514,6 +521,8 @@
             if (p1RoundWins === winScore || p2RoundWins === winScore || round >= maxRounds) {
                 finalWinner = p1RoundWins > p2RoundWins ? 1 : (p2RoundWins > p1RoundWins ? 2 : 'DRAW');
                 gameState = 'gameOver';
+                gameOverAt = performance.now();
+                handsLoweredAfterResult = false;
             } else {
                 round++;
                 roundWinner = null;
@@ -532,6 +541,19 @@
             roundWinner = null;
             finalWinner = null;
             gameState = 'ready';
+        }
+
+        // 양손을 계속 보여 준 정도(0~1)를 막대로
+        function drawHoldBar(y, progress) {
+            const w = 420, h = 14, x = 640 - w / 2;
+            canvasCtx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+            canvasCtx.fillRect(x, y, w, h);
+            canvasCtx.fillStyle = '#FFC300';
+            canvasCtx.fillRect(x, y, w * Math.min(1, progress), h);
+        }
+
+        function holdProgress(now) {
+            return twoHandsSince === null ? 0 : (now - twoHandsSince) / HOLD_TO_START_MS;
         }
 
         function drawOverlay() {
@@ -561,10 +583,16 @@
                 canvasCtx.fillStyle = winnerColor;
                 canvasCtx.fillText(winnerText, 640, 450);
                 
-                if (gameState === 'gameOver') {
+                if (gameState === 'gameOver' && performance.now() - gameOverAt >= RESULT_MIN_MS) {
+                    const progress = handsLoweredAfterResult ? holdProgress(performance.now()) : 0;
                     canvasCtx.font = `50px ${baseFont}`;
                     canvasCtx.fillStyle = 'white';
-                    canvasCtx.fillText("다시 시작하려면 양손을 모두 들어주세요!", 640, 600);
+                    if (progress > 0) {
+                        canvasCtx.fillText("그대로! 곧 새 게임이 시작돼요", 640, 580);
+                        drawHoldBar(618, progress);
+                    } else {
+                        canvasCtx.fillText("손을 내렸다가 다시 들면 새 게임!", 640, 600);
+                    }
                 }
             } else if (gameState === 'ready') {
                 canvasCtx.font = `800 80px ${baseFont}`;
@@ -573,6 +601,13 @@
                 canvasCtx.fillText("양손을 화면에 보여주면 게임이 시작됩니다.", 640, 380);
                 canvasCtx.font = `40px ${baseFont}`;
                 canvasCtx.fillText("자신의 색깔에 맞는 풍선을 터뜨리세요!", 640, 450);
+                const progress = holdProgress(performance.now());
+                if (progress > 0) {
+                    canvasCtx.font = `bold 44px ${baseFont}`;
+                    canvasCtx.fillStyle = '#FFC300';
+                    canvasCtx.fillText("좋아요! 그대로 잠깐만…", 640, 550);
+                    drawHoldBar(590, progress);
+                }
             }
         }
 
@@ -599,10 +634,18 @@
                     });
                 }
             } else { // Handles 'ready', 'roundOver', 'gameOver'
+                const now = performance.now();
+                const twoHands = !!(hands && hands.length === 2);
+                if (!twoHands) twoHandsSince = null;
+                else if (twoHandsSince === null) twoHandsSince = now;
+                // 결과를 5초 본 뒤, 손을 한 번 내렸다가 다시 1초 들어야 새 게임(계속 들고 있으면 결과 화면 유지)
+                if (gameState === 'gameOver' && now - gameOverAt >= RESULT_MIN_MS && !twoHands) handsLoweredAfterResult = true;
+                const held = twoHands && now - twoHandsSince >= HOLD_TO_START_MS;
+
                 if (gameState !== 'ready') drawGameUI(); // Draw background elements during overlays
                 drawOverlay();
-                if (gameState === 'ready' && hands && hands.length === 2) startRound();
-                if (gameState === 'gameOver' && hands && hands.length === 2) resetGame();
+                if (gameState === 'gameOver' && handsLoweredAfterResult && held) resetGame();
+                if (gameState === 'ready' && held) startRound();
             }
         }
 
