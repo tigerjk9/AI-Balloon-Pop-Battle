@@ -113,7 +113,27 @@
             font-weight: 600;
             color: #555;
             z-index: 11;
+            width: 90%;
+            text-align: center;
+            line-height: 1.4;
+            word-break: keep-all;
         }
+        #loading .retry-btn {
+            display: block;
+            margin: 28px auto 0;
+            font: inherit;
+            font-size: 0.7em;
+            font-weight: 700;
+            min-height: 56px;
+            padding: 0 36px;
+            border: none;
+            border-radius: 14px;
+            background: #219ebc;
+            color: #fff;
+            cursor: pointer;
+        }
+        #loading .retry-btn:active { background: #1a7f99; }
+        #loading .retry-btn:focus-visible { outline: 4px solid #ffc300; outline-offset: 3px; }
         footer {
             text-align: center;
             margin-top: 20px;
@@ -152,7 +172,7 @@
     <div class="container">
         <video id="webcam" autoplay playsinline></video>
         <canvas id="output_canvas" width="1280" height="720"></canvas>
-        <div id="loading">AI 모델을 불러오는 중입니다...</div>
+        <div id="loading" role="status" aria-live="polite">AI 모델을 불러오는 중입니다...</div>
     </div>
     <footer>
           <p class="font-bold">Made by <a href="https://litt.ly/dot_connector" target="_blank" rel="noopener noreferrer">김진관 (닷커넥터)</a></p>
@@ -580,18 +600,68 @@
             }
         }
 
-        const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}` });
-        hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
-        hands.onResults(onResults);
+        // ---------- 시작: 카메라 → AI 모델 → 첫 인식 결과가 나오면 게임 준비 ----------
+        const MSG_MODEL_LOADING = 'AI 모델을 불러오는 중입니다... (처음엔 조금 걸려요)';
+        const MSG_MODEL_FAILED = 'AI 모델을 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.';
+        const MODEL_TIMEOUT_MS = 45000;
+        let handTracker = null, camera = null;
+        let firstResultSeen = false, modelFailed = false, modelTimer = null;
 
-        const camera = new Camera(videoElement, {
-            onFrame: async () => { await hands.send({ image: videoElement }); },
-            width: 1280, height: 720
-        });
-        camera.start().then(() => {
-            loadingElement.style.display = 'none';
-            resetGame(); // Immediately set the game state to 'ready'
-        });
+        function showLoading(message, button) {
+            loadingElement.textContent = message;
+            if (button) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'retry-btn';
+                btn.textContent = button.label;
+                btn.addEventListener('click', button.onClick);
+                loadingElement.appendChild(btn);
+            }
+            loadingElement.style.display = '';
+        }
+
+        function showModelFailed() {
+            showLoading(MSG_MODEL_FAILED, { label: '🔄 새로고침', onClick: () => location.reload() });
+        }
+
+        function handleResults(results) {
+            if (!firstResultSeen) {
+                firstResultSeen = true;
+                clearTimeout(modelTimer);
+                loadingElement.style.display = 'none';
+                resetGame(); // 첫 인식 결과가 나온 뒤에 'ready'
+            }
+            onResults(results);
+        }
+
+        function startApp() {
+            if (typeof Hands === 'undefined' || typeof Camera === 'undefined') { showModelFailed(); return; }
+            handTracker = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}` });
+            handTracker.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
+            handTracker.onResults(handleResults);
+
+            camera = new Camera(videoElement, {
+                onFrame: async () => {
+                    if (modelFailed) return;
+                    try {
+                        await handTracker.send({ image: videoElement });
+                    } catch (err) {
+                        console.warn('hands.send 실패', err);
+                        if (!firstResultSeen) { modelFailed = true; showModelFailed(); }
+                    }
+                },
+                width: 1280, height: 720
+            });
+            showLoading('카메라를 켜는 중…');
+            camera.start().then(() => {
+                // 16MB 모델은 첫 hands.send 때 받는다. 첫 결과가 나올 때까지 안내를 그대로 둔다.
+                if (!firstResultSeen && !modelFailed) showLoading(MSG_MODEL_LOADING);
+                modelTimer = setTimeout(() => {
+                    if (!firstResultSeen) showModelFailed();
+                }, MODEL_TIMEOUT_MS);
+            });
+        }
+        startApp();
     </script>
 </body>
 </html>
